@@ -8,9 +8,10 @@ import subprocess
 import sys
 
 from holdout import METRICS, SEEDS
+from arms import DEFAULT
 
 HERE = Path(__file__).resolve().parent
-ARMS = ("plain", "strong5")
+ARMS = ("plain", DEFAULT)
 
 
 def summarize(root):

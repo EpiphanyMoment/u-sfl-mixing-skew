@@ -14,6 +14,7 @@ import torchvision
 import numpy as np
 import eval_k as ev
 from core_k import init, data
+from arms import DEFAULT, canonical_arm, checkpoint_path
 
 SEEDS = (640037, 640063, 640117)
 METRICS = ["acc", "F2", "B2", "J2", "J3"]
@@ -52,11 +53,12 @@ def dump(p, rows):
 
 
 def run(arm, folder, device, out=None):
+    arm = canonical_arm(arm)
     checkpoints = Path(folder)
     folder = Path(out) if out else checkpoints / "metrics" / arm
     folder.mkdir(exist_ok=True, parents=True)
     init(device)
-    mixed = arm == "strong5"
+    mixed = arm == DEFAULT
     refs = json.loads((ROOT / "reference.json").read_text())[arm]
     results = []
     summary = []
@@ -76,9 +78,7 @@ def run(arm, folder, device, out=None):
             meta["index_sha256"] = hashlib.sha256(idx.astype("<i8").tobytes()).hexdigest()
             np.save(folder / "test_indices.npy", idx)
         for seed in SEEDS:
-            pt = checkpoints / f"{seed}_{arm}_pool1.pt"
-            if arm == "plain" and not pt.exists():
-                pt = checkpoints / f"{seed}_plain.pt"
+            pt = checkpoint_path(checkpoints, seed, arm)
             net, hist = ev.load_ckpt(pt, seed, arm, expected_arch="resnet18")
             assert hist["epoch"] == 3 and hist["recipe"] == "pool1", hist
             meta["checkpoints"][seed] = hashlib.sha256(pt.read_bytes()).hexdigest()
@@ -124,7 +124,7 @@ def run(arm, folder, device, out=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("arm", choices=["plain", "strong5"])
+    parser.add_argument("arm", type=canonical_arm, choices=["plain", DEFAULT])
     parser.add_argument("folder")
     parser.add_argument("device", choices=["cuda", "cpu"])
     parser.add_argument("--out", help="Output directory (defaults to FOLDER/metrics/ARM)")

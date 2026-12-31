@@ -10,9 +10,21 @@ import torch as T
 import torchvision as tv
 import core_k
 import train_k
+import eval_k
+from arms import LEGACY, base_arm
 
 core_k.init("cpu")
 T.set_num_threads(6)
+
+for k in (3, 5, 9):
+    for rotation in (False, True):
+        arm = f"ours_rotation_k{k}" if rotation else f"ours_k{k}"
+        assert arm in train_k.ARMS
+        assert train_k.config(arm, 1) == (True, rotation, "skew", k, None)
+        assert (base_arm(arm) in eval_k.ROT_BASE) == rotation
+        assert eval_k.dp_side(arm) is None
+for previous, current in LEGACY.items():
+    assert train_k.config(previous, 1) == train_k.config(current, 1)
 
 rng = np.random.default_rng(0)
 labels = rng.integers(0, 10, 50000)
@@ -26,7 +38,7 @@ for k in (3, 5, 9):
     print("plan k=%d ok" % k, ids.shape)
 
 T.manual_seed(1)
-for arm in ("strong5", "both5", "strong9", "both9"):
+for arm in ("ours_k5", "ours_rotation_k5", "ours_k9", "ours_rotation_k9"):
     cfg = train_k.config(arm, 1)
     k = cfg[3]
     net = tv.models.resnet18(weights=None)

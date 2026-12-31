@@ -17,16 +17,18 @@ from torch.nn import functional as F
 import protocol as p
 import protocol_k as pk
 import core_k as ck
+from arms import base_arm, canonical_arm, kof
 
 tv = ck.tv
 
 SETTINGS = [(473101, 751), (473102, 967), (473101, 967), (473102, 751)]
-ROT_BASE = ("front", "both", "front_half", "late")
+ROT_BASE = ("front", "ours_rotation", "front_half", "late")
 
 
 def load_ckpt(path, seed, arm, dataset="cifar10", expected_arch=None):
     r = T.load(path, weights_only=True, map_location="cpu")
-    assert r["meta"]["arm"] == arm and r["meta"]["seed"] == seed, r["meta"]
+    if canonical_arm(r["meta"]["arm"]) != canonical_arm(arm) or r["meta"]["seed"] != seed:
+        raise ValueError("Checkpoint method or seed differs from the requested configuration")
     arch = r["meta"].get("arch", "resnet18")
     if r["meta"].get("data", "cifar10") != dataset:
         raise ValueError("Checkpoint dataset differs from the requested dataset")
@@ -148,8 +150,9 @@ def pos_recover(p, steps=250, restarts=2, lr=0.08, seed=0):
 
 @T.no_grad()
 def window_run(net, fetch, val, seed, arm, mi, donor, win, lam, steps=250, restarts=2, pos=True):
-    k = 9 if arm.endswith("9") else (5 if arm.endswith("5") else 3)
-    base = arm[:-1] if arm[-1] in "59" else arm
+    arm = canonical_arm(arm)
+    k = kof(arm)
+    base = base_arm(arm)
     rot = base in ROT_BASE
     r = k - 1
     B0 = zero_sum_rows(k).to(p.dev)
@@ -174,7 +177,7 @@ def window_run(net, fetch, val, seed, arm, mi, donor, win, lam, steps=250, resta
         hit.append(float((logits.argmax(1) == y).float().mean()))
         ce.append(float(loss))
         t = g.double().flatten(1)
-        if base in ("strong", "both", "late"):
+        if base in ("ours", "ours_rotation", "late"):
             P = pk.encode_k((0.25 * t + (3**0.5 / 4) * p.skew(t, seed, key)).view_as(g), ctx)
         elif base in ("half", "front_half"):
             P = pk.encode_k((0.5 * t).view_as(g), ctx)
@@ -359,7 +362,7 @@ def dp_side(arm):
     ('nopeek', lam)       label distance correlation regularizer arm (plain messages at eval)
     ('skew', None)        single mechanism 2 only: the client returns the skewed gradient H(g)
     """
-    base = arm[:-1] if arm[-1] in "59" else arm
+    base = base_arm(arm)
     if base == "plain":
         return ("f", 0.0)
     if base.startswith("dpf_"):
@@ -477,7 +480,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--seed", type=int, required=True)
-    ap.add_argument("--arm", required=True)
+    ap.add_argument(
+        "--arm", required=True, type=canonical_arm, help="e.g. ours_k5 or ours_rotation_k5"
+    )
     ap.add_argument("--wins", type=int, nargs="+", default=[0, 1])
     ap.add_argument("--settings", type=int, nargs="+", default=[0, 1, 2, 3])
     ap.add_argument("--device", default="cpu")
@@ -490,7 +495,7 @@ def main():
     a = ap.parse_args()
     ck.init(a.device)
     T.set_num_threads(4 if a.device == "cpu" else 8)
-    k = 9 if a.arm.endswith("9") else (5 if a.arm.endswith("5") else 3)
+    k = kof(a.arm)
     fetch, _, _, _, val = ck.data(k, ds=a.data)
     assert val.shape == (k, 64, 32)
     net, hist = load_ckpt(a.ckpt, a.seed, a.arm, a.data)

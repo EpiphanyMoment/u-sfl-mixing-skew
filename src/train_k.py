@@ -1,6 +1,7 @@
 """Simulate training with 3, 5 or 9 streams and single-stream baselines."""
 
 from core_k import *
+from arms import DEFAULT, OURS, base_arm, canonical_arm, kof
 import json
 import time
 import argparse
@@ -9,40 +10,27 @@ import csv
 import networkx
 
 ARMS = (
+    *OURS,
     "central",
     "serial",
     "plain",
     "iid",
     "dual",
-    "strong",
     "front",
-    "both",
     "half",
     "front_half",
     "late",
     "skew",
     "dual5",
-    "strong5",
     "front5",
-    "both5",
     "half5",
     "front_half5",
     "dual9",
-    "strong9",
     "front9",
-    "both9",
     "half9",
     "front_half9",
 )
 RECIPES = ("base", "aug", "pool1", "aug_pool1")
-
-
-def kof(arm):
-    return 9 if arm.endswith("9") else (5 if arm.endswith("5") else 3)
-
-
-def base_arm(arm):
-    return arm[:-1] if arm[-1] in "59" else arm
 
 
 def dp_of(arm):
@@ -70,9 +58,9 @@ def config(arm, ep):
         return (False, False, "skew", kof(arm), None)
     return (
         b not in ("central", "serial", "plain", "iid") and dp is None,
-        b in ("front", "both", "front_half") or (b == "late" and ep >= 5),
+        b in ("front", "ours_rotation", "front_half") or (b == "late" and ep >= 5),
         "skew"
-        if b in ("strong", "both", "late")
+        if b in ("ours", "ours_rotation", "late")
         else ("half" if b in ("half", "front_half") else "true"),
         kof(arm),
         dp,
@@ -330,7 +318,8 @@ def restore(save, net, opt, meta):
 def summary(root):
     rows = []
     for f in sorted(root.glob("*.pt")):
-        rows.extend(T.load(f, map_location="cpu", weights_only=True)["history"])
+        for row in T.load(f, map_location="cpu", weights_only=True)["history"]:
+            rows.append({**row, "arm": canonical_arm(row["arm"])})
     if rows:
         with (root / "epochs.csv").open("w", newline="") as f:
             w = csv.DictWriter(f, fieldnames=rows[0])
@@ -342,8 +331,9 @@ def run(args):
     init(args.device)
     roots = {}
     seed = args.seed
-    jobs = [s.split(".") for s in args.jobs]
-    assert len(set(args.jobs)) == len(jobs)
+    jobs = [(canonical_arm(arm), recipe) for arm, recipe in (s.split(".") for s in args.jobs)]
+    if len(set(jobs)) != len(jobs):
+        raise ValueError("Duplicate training configuration")
     assert all((a in ARMS or dp_of(a) is not None) and r in RECIPES for a, r in jobs)
     for kk in sorted({kof(a) for a, _ in jobs}):
         roots[kk] = data(kk, ds=args.data)
@@ -352,7 +342,13 @@ def run(args):
     code = hashlib.sha256(
         b"".join(
             Path(f).read_bytes()
-            for f in [D / "train_k.py", D / "protocol_k.py", D / "core_k.py", Path(p.__file__)]
+            for f in [
+                D / "train_k.py",
+                D / "arms.py",
+                D / "protocol_k.py",
+                D / "core_k.py",
+                Path(p.__file__),
+            ]
         )
     ).hexdigest()
     gpu = p.dev == "cuda"
@@ -455,7 +451,12 @@ if __name__ == "__main__":
     a.add_argument("--epochs", type=int, choices=range(1, 9), default=3)
     a.add_argument("--minutes", type=float, default=30)
     a.add_argument("--out", default="results")
-    a.add_argument("--jobs", nargs="+", default=["strong5.pool1"])
+    a.add_argument(
+        "--jobs",
+        nargs="+",
+        default=[DEFAULT + ".pool1"],
+        help="e.g. ours_k5.pool1 or ours_rotation_k5.pool1",
+    )
     a.add_argument("--device", choices=["cpu", "cuda"], default="cuda")
     a.add_argument("--data", choices=["cifar10", "svhn"], default="cifar10")
     a.add_argument("--arch", choices=["resnet18", "vgg11"], default="resnet18")

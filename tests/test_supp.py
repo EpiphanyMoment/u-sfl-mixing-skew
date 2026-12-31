@@ -93,7 +93,7 @@ def test_arm_parsing():
         "marvell",
         1.0,
     )
-    assert eval_k.dp_side("dpf_30") == ("f", 0.3) and eval_k.dp_side("strong5") is None
+    assert eval_k.dp_side("dpf_30") == ("f", 0.3) and eval_k.dp_side("ours_k5") is None
     cfg = train_k.config("dpc_j4", 1)
     assert cfg[0] is False and cfg[4] == ("cj", 4.0), cfg
     assert train_k.config("npk_10", 1)[4] == ("nopeek", 0.1)
